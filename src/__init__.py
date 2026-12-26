@@ -1,3 +1,1 @@
-__all__ = ["utilities", "cbow_skip_gram"]
-
-
+"""Compact neural NLP paper implementations."""

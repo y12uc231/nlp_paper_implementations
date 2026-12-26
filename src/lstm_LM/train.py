@@ -1,290 +1,210 @@
-#!/usr/bin/env python
-# coding: utf-8
-# Author : Satyapriya Krishna
-import os
+"""Train or evaluate the recurrent models on one UTF-8 example per line.
+
+python -m src.lstm_LM.train --train-file train.txt --test-file test.txt --save lm.pt
+python -m src.lstm_LM.train --load lm.pt --epochs 0 --prompt '2+3='
+"""
+
+import argparse
+import math
+from pathlib import Path
+
 import torch
-import torch.nn as nn
-import torch.optim as optim
-from torch.utils.data import Dataset, DataLoader
+from torch.nn import functional as F
 from torch.nn.utils.rnn import pad_sequence
-import numpy as np
-import random
-import torch.nn.functional as F
-from torch.nn.utils.rnn import pad_sequence
-from transformers import AutoTokenizer
-from tqdm import tqdm
-import pickle
-from typing import Tuple
-import json
-from tokenizers import Tokenizer
-from tokenizers.models import BPE
-from tokenizers.trainers import BpeTrainer
-from tokenizers.pre_tokenizers import ByteLevel
+from torch.utils.data import DataLoader
+
+if __package__:
+    from .model import RNNLanguageModel
+else:  # Also support python src/lstm_LM/train.py.
+    from model import RNNLanguageModel
 
 
-# Set the seed for PyTorch
-torch.manual_seed(7)
-torch.cuda.manual_seed(7)
-torch.cuda.manual_seed_all(7)  
-np.random.seed(7)
-random.seed(7)
-torch.backends.cudnn.deterministic = True
-torch.backends.cudnn.benchmark = False
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-
-# Hyperparameters
-D_MODEL = 512
-NUM_HIDDEN_LAYERS = 1
-DIM_FEEDFORWARD = 512
-LEARNING_RATE = 0.01
-BATCH_SIZE = 5120
-EPOCHS = 35
-SEQUENCE_LENGTH = 60
-MODEL_FILE_NAME = "language_model.pth"
-SAVED_TOKENIZER_FILE = "tokenizer.json"
-TRAIN_FILE = "train.txt"
-TEST_FILE = "test.txt"
-SLICED_TRAIN_DATA_LOC = "train_{}.pt".format(SEQUENCE_LENGTH)
-SLICED_TEST_DATA_LOC = "test_{}.pt".format(SEQUENCE_LENGTH)
+# All 256 bytes have distinct IDs. No tokenizer files or held-out data are needed.
+PAD, BOS, EOS, OFFSET = 0, 1, 2, 3
+VOCAB_SIZE = 256 + OFFSET
 
 
-
-#Tokenizer Builder
-def build_and_save_tokenizer(file_path, tokenizer_path):
-    tokenizer = Tokenizer(BPE(unk_token="<unk>"))
-    tokenizer.pre_tokenizer = ByteLevel()
-    trainer = BpeTrainer(special_tokens=["<unk>", "<sos>", "<eos>"])
-    with open(file_path, 'r', encoding='utf-8') as file:
-        lines = file.read().splitlines()
-    tokenizer.train_from_iterator(lines, trainer)
-    tokenizer.save(tokenizer_path)
-    return tokenizer
+def encode_text(text, add_eos=True):
+    ids = [BOS] + [b + OFFSET for b in text.encode("utf-8")]
+    if add_eos:
+        ids.append(EOS)
+    return torch.tensor(ids)
 
 
-
-# Define tokenizer 
-def get_tokenizer(tokenizer_fname=SAVED_TOKENIZER_FILE):
-    if os.path.exists(tokenizer_fname):
-        print("Tokenizer found!") 
-        tokenizer = Tokenizer.from_file(tokenizer_fname)
-        tokenizer.end_token = "<eos>"
-        tokenizer.end_token_id = tokenizer.token_to_id(tokenizer.end_token)
-        tokenizer.generation_start_token = "<sos>"
-        tokenizer.generation_start_token_id = tokenizer.token_to_id(tokenizer.generation_start_token)
-    else:
-        tokenizer = build_and_save_tokenizer(TRAIN_FILE, SAVED_TOKENIZER_FILE)
-        tokenizer.end_token = "<eos>"
-        tokenizer.end_token_id = tokenizer.token_to_id(tokenizer.end_token)
-        tokenizer.generation_start_token = "<sos>"
-        tokenizer.generation_start_token_id = tokenizer.token_to_id(tokenizer.generation_start_token)
-    return tokenizer
-
-def encode_text(tokenizer, text, max_length = SEQUENCE_LENGTH):
-    encoded = tokenizer.encode(text)
-    length_seq = len(encoded.ids[:])
-    encoded_ids = encoded.ids[:]
-    remaining = [tokenizer.end_token_id]
-    repeats_needed = SEQUENCE_LENGTH - length_seq
-    repeated_slice = remaining*repeats_needed
-    encoded_ids.extend(repeated_slice)
-    # print(f"Encoded sentence : {encoded_ids} \t", len(encoded_ids))
-    return torch.tensor(encoded_ids), length_seq
+def make_loader(path, sequence_length, batch_size, shuffle=False):
+    """Keep every transition, including the one across each chunk boundary."""
+    chunks = []
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            ids = encode_text(line.rstrip("\n"))
+            for start in range(0, len(ids) - 1, sequence_length):
+                chunks.append(ids[start : start + sequence_length + 1])
+    if not chunks:
+        raise ValueError(f"No examples in {path}")
+    return DataLoader(
+        chunks, batch_size=batch_size, shuffle=shuffle, collate_fn=collate_train_fn
+    )
 
 
-tokenizer = get_tokenizer()
-VOCAB_SIZE = tokenizer.get_vocab_size()
-print("Vocab Size : ", VOCAB_SIZE)
-END_TOKEN_ID = tokenizer.end_token_id
-GENERATION_START_TOKEN_ID = tokenizer.generation_start_token_id
-
-
-# Define Dataloader
-
-class LMDataset(Dataset):
-    def __init__(self, file_path, store_file_path,max_length = SEQUENCE_LENGTH):
-        self.lines = []
-        num_lines = 100000
-        max_length_dataset = 0
-        if os.path.exists(store_file_path):
-            self.lines = torch.load(store_file_path)
-        else:                
-            with open(file_path, 'r', encoding='utf-8') as file:
-                for line in tqdm(file, desc = "Dataset Prep"):
-                    line = "<sos>" + line.strip() + "<eos> "
-                    line,length_seq = encode_text(tokenizer, line)
-                    if length_seq > max_length_dataset:
-                        max_length_dataset = length_seq
-                    self.lines.append(line)
-                    # num_lines -= 1
-
-            print("Max length in the dataset : ", max_length_dataset)
-            torch.save(self.lines, store_file_path)       
-    def __len__(self):
-        return len(self.lines)
-
-    def __getitem__(self, idx):
-        line = self.lines[idx]
-        return line
-
-
-    
 def collate_train_fn(batch):
-    batch = torch.stack(batch)
-    input_seq = batch[:, :-1]
-    target_seq = batch[:, 1:]
-    return input_seq, target_seq
+    padded = pad_sequence(batch, batch_first=True, padding_value=PAD)
+    return padded[:, :-1], padded[:, 1:]
 
 
+def run_epoch(model, loader, device, optimizer=None):
+    """Start each independent chunk with zero state and weight metrics by target count."""
+    training = optimizer is not None
+    model.train(training)
+    total_nll = correct = count = 0
+    with torch.set_grad_enabled(training):
+        for x, y in loader:
+            x, y = x.to(device), y.to(device)
+            if training:
+                optimizer.zero_grad(set_to_none=True)
+            logits, _ = model(x)
+            loss = F.cross_entropy(logits.transpose(1, 2), y, ignore_index=PAD)
+            if training:
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(
+                    model.parameters(), 1.0, error_if_nonfinite=True
+                )
+                optimizer.step()
+            valid = y.ne(PAD)
+            n = valid.sum().item()
+            count += n
+            total_nll += loss.item() * n
+            correct += (logits.argmax(-1).eq(y) & valid).sum().item()
+    return {
+        "loss": total_nll / count,
+        "perplexity": math.exp(total_nll / count),
+        "accuracy": correct / count,
+    }
 
-train_dataset = LMDataset(TRAIN_FILE, SLICED_TRAIN_DATA_LOC)
-test_dataset = LMDataset(TEST_FILE, SLICED_TEST_DATA_LOC)
-train_dataloader = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True, collate_fn = collate_train_fn)
-test_dataloader = DataLoader(test_dataset, batch_size=1, collate_fn = collate_train_fn) 
 
-
-
-# Model Definition 
-class RNNLanguageModel(nn.Module):
-    def __init__(self, vocab_size, embed_size, hidden_size, num_layers):
-        super(RNNLanguageModel, self).__init__()
-        self.embedding = nn.Embedding(vocab_size, embed_size)
-        self.lstm = nn.LSTM(embed_size, hidden_size, num_layers, batch_first=True)
-        self.fc = nn.Linear(hidden_size, vocab_size)
-    
-    def forward(self, x, prev_state):
-        embed = self.embedding(x)
-        output, state = self.lstm(embed, prev_state)
-        logits = self.fc(output)
-        return logits, state
-        
-    def init_state(self, batch_size):
-        return (torch.zeros(self.lstm.num_layers,batch_size, self.lstm.hidden_size),
-                torch.zeros(self.lstm.num_layers,batch_size, self.lstm.hidden_size))
-    
-    
-# Initialize the model
-model = RNNLanguageModel(VOCAB_SIZE, D_MODEL, DIM_FEEDFORWARD, NUM_HIDDEN_LAYERS)
-# Load the state dictionary
-if os.path.exists(MODEL_FILE_NAME):
-    state_dict = torch.load(MODEL_FILE_NAME)
-    model.load_state_dict(state_dict)
-model = model.to(device)
-
-total_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-print(f"Total Trainable Parameters: {total_params}")
-
-# Define loss function and optimizer
-criterion = nn.CrossEntropyLoss()
-optimizer = optim.Adam(model.parameters(), lr=LEARNING_RATE)
-
-# Evaluation
-def generate_text(model, start_seq, max_length, tokenizer, target, device):
+@torch.no_grad()
+def _generate(model, prompt, max_length):
+    """Greedy continuation. Consume the prompt once, then just the newest byte."""
     model.eval()
-    words_ids = tokenizer.encode(start_seq).ids[:]
-    state_h, state_c = model.init_state(1)
-    state_h = state_h.to(device)
-    state_c = state_c.to(device)
-    
-    for i in range(max_length):
-        x = torch.tensor(words_ids).unsqueeze(0).to(device) 
-        logits, (state_h, state_c) = model(x, (state_h, state_c))
-        prediction = torch.argmax(logits[:, -1, :], dim=1).item()
-        words_ids.append(prediction)
-        if prediction == tokenizer.end_token_id:
+    x = (
+        encode_text(prompt, add_eos=False)
+        .unsqueeze(0)
+        .to(next(model.parameters()).device)
+    )
+    state = None
+    output = bytearray()
+    for _ in range(max_length + 1):
+        logits, state = model(x, state)
+        # EOS and the 256 bytes are the only possible targets.
+        x = logits[:, -1, EOS:].argmax(-1, keepdim=True) + EOS
+        token = x.item()
+        if token == EOS:
+            return output.decode("utf-8", errors="replace"), True
+        if len(output) == max_length:
             break
-    generation = tokenizer.decode(words_ids).replace(' ', '').split("=")[1].strip()
-    #print(f"Evaluation:{start_seq}{generation}|| TARGET:{target}|| Answer:{int(generation.strip() == target.strip())}")
-    return int(generation.strip() == target.strip())
-
-def compute_accuracy(file_name):
-    test_lines_left = []
-    test_lines_right = []
-    max_length = 60
-    num_samples = 0
-    with open(file_name, 'r', encoding='utf-8') as file:
-        for line in file:
-            left_side = line.strip().split("=")[0]
-            test_lines_left.append("<sos>" + left_side +"=")
-            right_side = line.strip().split("=")[1]
-            test_lines_right.append(right_side)
-            num_samples += 1
-            if num_samples > 10500:
-                break
-    accuracy = 0
-    for left_side, right_side in tqdm(zip(test_lines_left, test_lines_right), desc="Computing Accuracy.."):
-        accuracy += generate_text(model, left_side, max_length, tokenizer, right_side, device)
-        
-#     return accuracy/len(test_lines_left)
-    return accuracy/num_samples
-
-# Define the training loop
-def train(model, train_loader, criterion, optimizer, num_epochs, test_loader, device):
-    model.train()
-    accuracy_epochs = []
-    for epoch in range(num_epochs):
-        state_h, state_c = model.init_state(BATCH_SIZE)
-        state_h = state_h.to(device)
-        state_c = state_c.to(device)
-        
-        for batch, (x, y) in enumerate(tqdm(train_loader)):
-#             print(x.shape)
-            if x.size(0) < BATCH_SIZE:
-                state_h, state_c = model.init_state(x.size(0))
-                state_h = state_h.to(device)
-                state_c = state_c.to(device)
-                
-            optimizer.zero_grad()
-            x = x.to(device)
-            y = y.to(device)
-            
-            logits, (state_h, state_c) = model(x, (state_h, state_c))
-            loss = criterion(logits.transpose(1, 2), y)
-            
-            state_h = state_h.detach()
-            state_c = state_c.detach()
-            
-            loss.backward()
-            optimizer.step()
-            
-            if batch % 200 == 0:
-                #print(evaluate(model, test_loader, device))
-                #model.train()
-                torch.save(model.state_dict(), MODEL_FILE_NAME)
-                print({'epoch': epoch, 'batch': batch, 'loss': loss.item()})
-        accuracy_test = compute_accuracy(TEST_FILE)
-        accuracy_epochs.append(accuracy_test)
-        print("Test Accuracy : ", accuracy_test)
-        model.train()
-    return  accuracy_epochs   
+        output.append(token - OFFSET)
+    return output.decode("utf-8", errors="replace"), False
 
 
-# Define the evaluation loop
-def evaluate(model, test_loader, device):
-    model.eval()
-    total_acc, total_count = 0, 0
-    with torch.no_grad():
-        for idx, (x, y) in enumerate(tqdm(test_loader)):
-            x = x.to(device)
-            y = y.to(device)
-            state_h, state_c = model.init_state(x.size(0))
-            state_h = state_h.to(device)
-            state_c = state_c.to(device)
-        
-            logits, _ = model(x, (state_h, state_c))
-            predicted = torch.argmax(logits, dim=2)
-            total_acc += (predicted == y).sum().item()
-            total_count += y.numel()
-    return total_acc / total_count
+def generate_text(model, prompt, max_length=60):
+    return _generate(model, prompt, max_length)[0]
 
 
+def completion_accuracy(model, path, max_length):
+    """Optional exact-match metric for the original 'expression=answer' task."""
+    correct = count = 0
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            left, sep, answer = line.partition("=")
+            if sep:
+                prediction, finished = _generate(model, left + sep, max_length)
+                correct += finished and prediction.strip() == answer.strip()
+                count += 1
+    if not count:
+        raise ValueError("--equations needs lines containing '=' in the test file")
+    return correct / count
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--train-file", type=Path, default=Path("train.txt"))
+    parser.add_argument("--test-file", type=Path)
+    parser.add_argument("--cell", choices=("rnn", "lstm"), default="lstm")
+    parser.add_argument("--epochs", type=int, default=5)
+    parser.add_argument("--batch-size", type=int, default=32)
+    parser.add_argument("--sequence-length", type=int, default=128)
+    parser.add_argument("--lr", type=float, default=0.01)
+    parser.add_argument(
+        "--device", default="cuda" if torch.cuda.is_available() else "cpu"
+    )
+    parser.add_argument("--seed", type=int, default=7)
+    parser.add_argument("--save", type=Path)
+    parser.add_argument(
+        "--load", type=Path, help="Initialize from a saved model and its cell type"
+    )
+    parser.add_argument(
+        "--equations", action="store_true", help="Evaluate '=' completions on test data"
+    )
+    parser.add_argument(
+        "--prompt", help="Generate a continuation after training or loading"
+    )
+    parser.add_argument(
+        "--max-length", type=int, default=60, help="Maximum generated bytes"
+    )
+    args = parser.parse_args(argv)
+    if args.equations and not args.test_file:
+        parser.error("--equations requires --test-file")
+    if args.epochs < 0 or (args.epochs == 0 and not args.load):
+        parser.error(
+            "Use positive epochs for training or --epochs 0 with --load for inference"
+        )
+    if min(args.batch_size, args.sequence_length, args.max_length) < 1:
+        parser.error("Batch size and lengths must be positive")
 
-# Train the model
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-accuracy_epochs = train(model, train_dataloader, criterion, optimizer, EPOCHS, test_dataloader, device)
+    if args.lr <= 0:
+        parser.error("Learning rate must be positive")
+    if args.save and any(
+        args.save.resolve() == source.resolve()
+        for source in (args.train_file, args.test_file)
+        if source
+    ):
+        parser.error("A checkpoint would overwrite the input data")
 
-print("Test Accuracy: ", accuracy_epochs)
-torch.save(model.state_dict(), MODEL_FILE_NAME)
+    if args.save and any(
+        path and args.save.resolve() == path.resolve()
+        for path in (args.train_file, args.test_file)
+    ):
+        parser.error("checkpoint would overwrite an input file")
+    torch.manual_seed(args.seed)
+    config = {"vocab_size": VOCAB_SIZE, "cell": args.cell}
+    if args.load:
+        checkpoint = torch.load(args.load, weights_only=True, map_location="cpu")
+        config = checkpoint["config"]
+    model = RNNLanguageModel(**config)
+    if args.load:
+        model.load_state_dict(checkpoint["state_dict"])
+    model.to(args.device)
+
+    if args.epochs:
+        train = make_loader(
+            args.train_file, args.sequence_length, args.batch_size, shuffle=True
+        )
+        optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+        for epoch in range(1, args.epochs + 1):
+            print("train", epoch, run_epoch(model, train, args.device, optimizer))
+    if args.save:
+        args.save.parent.mkdir(parents=True, exist_ok=True)
+        torch.save({"config": config, "state_dict": model.state_dict()}, args.save)
+    if args.test_file:
+        test = make_loader(args.test_file, args.sequence_length, args.batch_size)
+        print("test", run_epoch(model, test, args.device))
+        if args.equations:
+            print(
+                "exact_match",
+                completion_accuracy(model, args.test_file, args.max_length),
+            )
+    if args.prompt is not None:
+        print(args.prompt + generate_text(model, args.prompt, args.max_length))
 
 
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,15 @@
+A bird can fly.
+The bird flies.
+It has wings.
+
+A fish can swim.
+The fish swims.
+It has fins.
+
+A horse can run.
+The horse runs.
+It has hooves.
+
+A snake can slide.
+The snake slides.
+It has scales.
