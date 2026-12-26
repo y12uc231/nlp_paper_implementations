@@ -31,6 +31,7 @@ class CharacterCNN(nn.Module):
     Defaults are the paper's small model. Change channels to 1024, hidden
     to 2048 and init_std to 0.02 for the large model. For tiny demos use
     narrower layers and length >= 123 without changing the topology.
+    Optional batch normalization is an experimental extension.
     """
 
     def __init__(
@@ -42,6 +43,7 @@ class CharacterCNN(nn.Module):
         hidden=1024,
         dropout=0.5,
         init_std=0.05,
+        batch_norm=False,
     ):
         super().__init__()
         self.alphabet_size = alphabet_size
@@ -49,7 +51,10 @@ class CharacterCNN(nn.Module):
         layers = []
         in_channels = alphabet_size
         for stage, kernel in enumerate((7, 7, 3, 3, 3, 3), 1):
-            layers.extend([nn.Conv1d(in_channels, channels, kernel), nn.ReLU()])
+            layers.append(nn.Conv1d(in_channels, channels, kernel))
+            if batch_norm:
+                layers.append(nn.BatchNorm1d(channels))
+            layers.append(nn.ReLU())
             in_channels = channels
             length -= kernel - 1
             if stage in (1, 2, 6):

@@ -85,7 +85,14 @@ def run(kind, train, test, device, epochs, seed):
         lr = 0.003
     else:
         x = encode_characters(texts, length=177)
-        model = CharacterCNN(2, length=177, channels=64, hidden=128, dropout=0.4)
+        model = CharacterCNN(
+            2,
+            length=177,
+            channels=64,
+            hidden=128,
+            dropout=0.4,
+            batch_norm=kind == "character_bn",
+        )
         lr = 0.001
     model = model.to(device)
     x, y = x.to(device), torch.tensor(labels, device=device)
@@ -127,7 +134,10 @@ def main():
     parser.add_argument("--epochs", type=int, default=12)
     parser.add_argument("--seeds", type=int, nargs="+", default=[7])
     parser.add_argument(
-        "--model", choices=("both", "word", "character"), default="both"
+        "--model",
+        choices=("both", "word", "character", "character_bn"),
+        default="both",
+        help="both runs the two paper architectures. character_bn adds batch normalization",
     )
     args = parser.parse_args()
     if args.epochs < 1:

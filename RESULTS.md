@@ -9,7 +9,7 @@ python -m pytest -q
 python -m experiments.quick --seed 7 --steps 60
 ```
 
-All 52 tests passed in a fresh checkout. They cover gate arithmetic and finite differences, character windows, negative sampling, independent directional LM targets, attention scaling, masking, greedy decoding, checkpoint round trips, BERT corruption frequencies and projection geometry. The [quick run](experiments/quick.py) took about 1–2 seconds. Each row uses one fixed batch and reports evaluation-mode loss before and after training.
+All 53 tests passed in a fresh checkout. They cover gate arithmetic and finite differences, character windows, negative sampling, independent directional LM targets, attention scaling, masking, greedy decoding, checkpoint round trips, BERT corruption frequencies and projection geometry. The [quick run](experiments/quick.py) took about 1–2 seconds. Each row uses one fixed batch and reports evaluation-mode loss before and after training.
 
 | Model | Initial | Final | Training examples |
 | --- | ---: | ---: | --- |
@@ -119,3 +119,27 @@ python -m experiments.language_models --device mps
 All 12 objectives decreased on the Apple GPU in 3.5 seconds for the offline run. BERT encoding ran on GPU. The small double-precision Sent-Debias calculation ran on CPU because Metal lacks float64 support. The maximum residual projection was 2.89 × 10⁻¹⁵.
 
 The same UCI split gave word CNN accuracies of 78.86%, 77.18% and 77.35%, and character CNN accuracies of 50.00%, 59.06% and 50.00%. After three epochs the held-out language-model losses were 5.449 for RNN, 5.498 for LSTM, 6.262 for the character-aware LM and 5.551 for ELMo.
+
+## NVIDIA H100 verification
+
+One NVIDIA H100 80 GB HBM3 ran the experiments with PyTorch 2.16.0+cu132. The job completed successfully in 91 seconds of container runtime. The offline CUDA checks took 10.28 seconds including first-use kernel overhead. All 12 losses decreased. The maximum residual projection for Sent-Debias was 5.09 × 10⁻¹⁵.
+
+```sh
+python -m experiments.quick --device cuda
+python -m experiments.sentiment --device cuda --seeds 7 8 9
+python -m experiments.sentiment --device cuda --model character_bn --seeds 7 8 9
+python -m experiments.language_models --device cuda
+python -m experiments.recall --device cuda --seeds 7 --delays 3 40
+```
+
+| UCI classifier, 12 epochs | Seed 7 | Seed 8 | Seed 9 | Mean test accuracy |
+| --- | ---: | ---: | ---: | ---: |
+| Word CNN | 79.03% | 75.50% | 77.52% | 77.35% |
+| Character CNN | 50.00% | 50.00% | 50.00% | 50.00% |
+| Character CNN with batch normalization | 61.91% | 66.11% | 64.77% | 64.26% |
+
+The character model fit the eight-example offline task, yet remained near 50% **training** accuracy on UCI in all three CUDA runs. In a follow-up on the same GPU, adding batch normalization between each convolution and ReLU raised training accuracy to 98–99%. This variant is available separately as `character_bn`. It also exceeded chance in all three CPU runs (67.11%, 65.10%, 61.07% test accuracy). This was an exploratory change after seeing the original results. An independent dataset would be needed to confirm the improvement.
+
+- **Language modeling** produced final test losses of 5.449 (RNN), 5.498 (LSTM), 6.256 (character-aware LM) and 5.557 (ELMo).
+- **Delayed recall** at seed 7 reached 100% for all three models at delay 3. At delay 40 the RNN reached 25.83%, the default LSTM reached 25.20% and the LSTM initialized for that delay reached 100%.
+- **Decoding** used the same three commands as the CPU translation sweep with `--device cuda`. All three models recovered 5/5 unseen pairs. Test cross-entropies were 0.01665 (Bahdanau), 0.20787 (conversation LSTM) and 0.00573 (Transformer).

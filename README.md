@@ -42,6 +42,8 @@ python -m experiments.sentiment --seeds 7 8 9
 python -m experiments.language_models
 ```
 
+The original character CNN sometimes stayed at chance on these small training splits. To run the [batch-normalization experiment](RESULTS.md#nvidia-h100-verification), use `python -m experiments.sentiment --model character_bn --seeds 7 8 9`.
+
 The review experiments cache [UCI Sentiment Labelled Sentences](https://archive.ics.uci.edu/dataset/331/sentiment+labelled+sentences) under `.data/` on first use. For offline use, supply the original ZIP with `--archive PATH`. The loader verifies its SHA-256 digest, removes duplicate token sequences and builds vocabularies from the training split. The language models ignore the sentiment labels.
 
 ## Train with your own data

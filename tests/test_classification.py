@@ -59,3 +59,19 @@ def test_character_architecture_and_gradient():
     assert scores.shape == (2, 2)
     scores.sum().backward()
     assert model.features[0].weight.grad.abs().sum() > 0
+
+
+def test_character_batch_norm_is_opt_in_and_precedes_each_relu():
+    options = {"num_classes": 2, "length": 123, "channels": 8, "hidden": 16}
+    original = CharacterCNN(**options)
+    assert not any(isinstance(layer, nn.BatchNorm1d) for layer in original.features)
+    variant = CharacterCNN(**options, batch_norm=True)
+    for i, layer in enumerate(variant.features):
+        if isinstance(layer, nn.Conv1d):
+            assert isinstance(variant.features[i + 1], nn.BatchNorm1d)
+            assert isinstance(variant.features[i + 2], nn.ReLU)
+    ids = encode_characters(["a quiet scene", "delightfully funny"], length=123)
+    variant(ids).sum().backward()
+    assert variant.features[1].weight.grad is not None
+    variant.eval()
+    torch.testing.assert_close(variant(ids)[:1], variant(ids[:1]))
