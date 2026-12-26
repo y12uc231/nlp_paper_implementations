@@ -43,7 +43,7 @@ We used the [UCI Sentiment Labelled Sentences dataset](https://doi.org/10.24432/
 | Word CNN | 77.18% | 73.32% | 76.17% | 75.56% | 2.5 |
 | Character CNN | 50.00% | 64.26% | 65.94% | 60.07% | 3.3 |
 
-Both models used Adam, batch size 64 and dropout 0.4. The word model used 64-dimensional embeddings and 64 filters per width at learning rate 0.003. The character model used the final 177 characters in reverse order, 64 channels, hidden width 128 and learning rate 0.001. The word model reached almost 100% training accuracy. The character model stalled near chance on seed 7. Exploratory changes to width, initialization, dropout and learning rate did not reliably resolve this instability. The table reports the original configuration across all three seeds. Treat this as an exploratory comparison.
+Both models used Adam, batch size 64 and dropout 0.4. The word model used 64-dimensional embeddings and 64 filters per width at learning rate 0.003. The character model used the final 177 characters in reverse order, 64 channels, hidden width 128 and learning rate 0.001. The word model reached almost 100% training accuracy. The character model stalled near chance on seed 7. Exploratory changes to width, initialization, dropout and learning rate did not reliably resolve this instability. The table reports the original configuration across all three seeds. At 36 epochs the same character model reached 50.00%, 68.96% and 66.95% test accuracy on seeds 7, 8 and 9 respectively. Treat this as an exploratory comparison.
 
 ## Language modeling on the same reviews
 
@@ -107,3 +107,15 @@ python -m experiments.pretrain examples/corpus.txt --epochs 150 \
 ```
 
 The [four animal documents](examples/corpus.txt) yield 16 sentence pairs per epoch. The two-layer encoder has width 32 and four attention heads. Each epoch resamples masks and negatives. Fifty extra draws on the same text were scored before and after training with identical evaluation seeds. Masked-token accuracy rose from 4.02% to 63.22% and next-sentence accuracy from 50.00% to 84.125%. Only the draws were held out. The model saw the underlying documents during training.
+
+## Apple GPU verification
+
+```sh
+python -m experiments.quick --device mps
+python -m experiments.sentiment --device mps --seeds 7 8 9
+python -m experiments.language_models --device mps
+```
+
+All 12 objectives decreased on the Apple GPU in 3.5 seconds for the offline run. BERT encoding ran on GPU. The small double-precision Sent-Debias calculation ran on CPU because Metal lacks float64 support. The maximum residual projection was 2.89 × 10⁻¹⁵.
+
+The same UCI split gave word CNN accuracies of 78.86%, 77.18% and 77.35%, and character CNN accuracies of 50.00%, 59.06% and 50.00%. After three epochs the held-out language-model losses were 5.449 for RNN, 5.498 for LSTM, 6.262 for the character-aware LM and 5.551 for ELMo.

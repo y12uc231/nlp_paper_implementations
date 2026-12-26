@@ -150,7 +150,12 @@ def debias(model, tokenizer, device):
 
     def encode(texts):
         ids = encode_sentences([tokenizer.encode(text) for text in texts])
-        return model.sentence_embedding(ids.to(device)).double()
+        vectors = model.sentence_embedding(ids.to(device))
+        # Metal lacks float64. Keep the encoder on the GPU, then do the
+        # small SVD and cosine differences on CPU at double precision.
+        if vectors.device.type == "mps":
+            vectors = vectors.cpu()
+        return vectors.double()
 
     groups = contextualize(
         ["he reads", "she writes", "he teaches", "she learns"], [("he", "she")]
@@ -212,7 +217,7 @@ def run(kind, device, steps, seed):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=("all", *TASKS), default="all")
-    parser.add_argument("--device", default="cpu", choices=("cpu", "cuda"))
+    parser.add_argument("--device", default="cpu", choices=("cpu", "cuda", "mps"))
     parser.add_argument("--steps", type=int, default=60)
     parser.add_argument("--seed", type=int, default=7)
     args = parser.parse_args()

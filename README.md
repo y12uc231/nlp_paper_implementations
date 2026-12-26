@@ -1,6 +1,6 @@
 # NLP papers implemented from scratch
 
-Train small versions of classic NLP models, inspect their equations in code, and check their behavior on CPU or CUDA. The recurrent cells, attention, Transformer blocks, language models, pretraining tasks and debiasing algorithm are written here. PyTorch supplies tensors, autograd, basic layers such as convolution and normalization, and optimizers. All demos start from random weights.
+Train small versions of classic NLP models, inspect their equations in code, and check their behavior on CPU, CUDA or Apple silicon. The recurrent cells, attention, Transformer blocks, language models, pretraining tasks and debiasing algorithm are written here. PyTorch supplies tensors, autograd, basic layers such as convolution and normalization, and optimizers. All demos start from random weights.
 
 ## Quick start
 
@@ -16,7 +16,7 @@ python -m experiments.quick
 
 The quick run uses [small local examples](examples) and requires no network connection after installation. It trains 12 models for 60 steps each, checks for finite gradients and lower loss, decodes translations and replies, and checks the Sent-Debias projection. On the reference CPU this took about two seconds after startup. The [experiment report](RESULTS.md) separates these checks from held-out evaluation and includes timings, datasets and limitations.
 
-Use `python -m experiments.quick --model transformer` for one model. With a CUDA-enabled PyTorch installation, add `--device cuda`. The [CPU workflow](.github/workflows/tests.yml) runs the tests and quick experiment on pushes and pull requests.
+Use `python -m experiments.quick --model transformer` for one model. With a CUDA-enabled PyTorch installation, add `--device cuda`. On Apple silicon, use `--device mps`. The [CPU workflow](.github/workflows/tests.yml) runs the tests and quick experiment on pushes and pull requests.
 
 ## Paper guide
 
