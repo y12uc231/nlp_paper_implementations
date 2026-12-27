@@ -18,6 +18,14 @@ The quick run uses [small local examples](examples) and requires no network conn
 
 Use `python -m experiments.quick --model transformer` for one model. With a CUDA-enabled PyTorch installation, add `--device cuda`. On Apple silicon, use `--device mps`. The [CPU workflow](.github/workflows/tests.yml) runs the tests and quick experiment on pushes and pull requests.
 
+## Three experiments to try first
+
+| Question | Run | What to inspect |
+| --- | --- | --- |
+| Can a model remember a symbol across a delay? | `python -m experiments.recall` | Compare the [RNN and LSTM results](RESULTS.md#when-does-an-lstm-remember-better) as the delay grows. |
+| Does memorizing 20 translations help with new combinations? | `python -m experiments.quick --model transformer` | Compare the training examples with the [held-out decoding experiment](RESULTS.md#greedy-decoding-on-held-out-combinations). |
+| Does removing one direction reduce measured bias? | `python -m experiments.quick --model bert` | Compare `max_projection` with `seat_before` and `seat_after`. In the [reference run](RESULTS.md#offline-verification), the projection succeeded while the absolute association grew. |
+
 ## Paper guide
 
 | Paper or reference | Quick run name | Implementation |
